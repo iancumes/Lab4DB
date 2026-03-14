@@ -1,0 +1,112 @@
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: docker/airflow/Dockerfile
+  env_file:
+    - .env
+  environment: &airflow-common-env
+    POSTGRES_USER: ${POSTGRES_USER:-labuser}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-labpass123}
+    POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+    POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+    POSTGRES_ADMIN_DB: ${POSTGRES_ADMIN_DB:-postgres}
+    SRC_DB_NAME: ${SRC_DB_NAME:-src_relacional}
+    DW_DB_NAME: ${DW_DB_NAME:-dw_turismo}
+    AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME:-airflow}
+    MONGO_URI: ${MONGO_URI:-}
+    MONGO_DB: ${MONGO_DB:-lab_nosql_source}
+    MONGO_FORCE_RELOAD: ${MONGO_FORCE_RELOAD:-false}
+    FULL_RELOAD: ${FULL_RELOAD:-true}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    AIRFLOW__CORE__EXECUTOR: ${AIRFLOW__CORE__EXECUTOR:-LocalExecutor}
+    AIRFLOW__CORE__LOAD_EXAMPLES: ${AIRFLOW__CORE__LOAD_EXAMPLES:-False}
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/airflow/dags
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-labuser}:${POSTGRES_PASSWORD:-labpass123}@postgres:5432/${AIRFLOW_DB_NAME:-airflow}
+    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY:-lab4-airflow-secret-key}
+    PYTHONPATH: /opt/airflow/project:/opt/airflow/project/src
+  volumes:
+    - ./:/opt/airflow/project
+    - airflow_logs:/opt/airflow/logs
+  working_dir: /opt/airflow/project
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    env_file:
+      - .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_ADMIN_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-labuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-labpass123}
+      SRC_DB_NAME: ${SRC_DB_NAME:-src_relacional}
+      DW_DB_NAME: ${DW_DB_NAME:-dw_turismo}
+      AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME:-airflow}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-labuser} -d ${POSTGRES_ADMIN_DB:-postgres}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  airflow-init:
+    <<: *airflow-common
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --role Admin \
+          --username "${AIRFLOW_ADMIN_USER:-admin}" \
+          --password "${AIRFLOW_ADMIN_PASSWORD:-admin123}" \
+          --firstname Admin \
+          --lastname User \
+          --email "${AIRFLOW_ADMIN_EMAIL:-admin@example.com}" || true
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    command:
+      - bash
+      - -c
+      - airflow webserver
+    ports:
+      - "${AIRFLOW_WEBSERVER_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health').read()\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command:
+      - bash
+      - -c
+      - airflow scheduler
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  airflow_logs:

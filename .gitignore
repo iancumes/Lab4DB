@@ -1,0 +1,7 @@
+.env
+__pycache__/
+.pytest_cache/
+*.pyc
+logs/*.log
+logs/*.json
+data/dataset_manifest.json
